@@ -28,3 +28,18 @@ One thing had to be fixed. With `options(noreturn)` on `exit`'s ecall, LLVM foll
 for `unreachable`: `unimp`, which is `csrrw zero, cycle, zero` (0xc0001073), a Zicsr instruction.
 rustc doesn't mark the asm call `noreturn`, so LLVM's exemption for traps after noreturn calls
 doesn't apply, and stable Rust can't turn the trap off. `exit` now loops back to its ecall instead.
+
+## S07: cycle counts
+
+`execution.cycles.len()` for each run, all exiting with status 0:
+
+| Guest | Input     | Journal    | Cycles |
+| ----- | --------- | ---------- | -----: |
+| fib   | 10        | 55         |     94 |
+| fib   | 1000      | 1556111435 |   6034 |
+| gcd   | 1071, 462 | 21         |    167 |
+
+fib's loop is six instructions per step (add, four addi and bne, at 0x1048–0x105c in the
+disassembly), so fib(n) takes 6n + 34 cycles for n ≥ 1. gcd's subtraction loop is nine (sltu,
+addi, three sub, two and, beq and bne), and (1071, 462) takes 12 subtractions, 108 of its 167
+cycles.

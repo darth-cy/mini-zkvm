@@ -45,9 +45,10 @@ BabyBear. No recursion, no precompiles, no zero-knowledge. The only guests are
   `verifier` (a univariate STARK for one AIR, with a LogUp bus).
 - `crates/abi` (`no_std`): the memory map and ecall numbers, shared by the SDK
   and the host.
-- `crates/vm`: `elf`, the loader into a `ProgramImage`.
+- `crates/vm`: `elf` (the loader into a `ProgramImage`), `decode` (the
+  `ProgramTable` of AIR operations) and `emu` (the emulator and its memory log).
 - `guest-sdk/`: `entry!`, crt0, input and journal access, `exit`, the panic
   handler and the linker script.
 - `guests/`: its own workspace, the two guests `fib` and `gcd` plus
   `guest-sdk/` as a member.
-- Later stages add `vm::{decode, emu, cpu}` and the CLI.
+- Later stages add `vm::cpu` and the CLI.

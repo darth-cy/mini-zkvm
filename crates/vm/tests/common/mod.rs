@@ -35,3 +35,8 @@ pub fn build_guests(target_dir: &Path) -> [Vec<u8>; 2] {
     let release = target_dir.join("riscv32i-unknown-none-elf/release");
     ["fib", "gcd"].map(|guest| fs::read(release.join(guest)).unwrap())
 }
+
+/// The guests' ELFs, fib and gcd, built in their default target directory, `guests/target`.
+pub fn guests() -> [Vec<u8>; 2] {
+    build_guests(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../guests/target"))
+}
