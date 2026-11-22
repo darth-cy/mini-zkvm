@@ -93,14 +93,7 @@ pub enum Error {
 /// Runs `image` with `input` in the input window, until the EXIT ecall or the first error.
 pub fn run(image: &ProgramImage, input: &[u32]) -> Result<Execution, Error> {
     use Op::*;
-    if input.len() > capacity(&abi::INPUT) {
-        return Err(Error::InputTooLong);
-    }
-    let mut init = image.words.clone();
-    let header = abi::INPUT.start as usize / 4;
-    init[header] = 4 * input.len() as u32;
-    init[header + 1..][..input.len()].copy_from_slice(input);
-
+    let init = initial_memory(image, input).ok_or(Error::InputTooLong)?;
     let table = ProgramTable::new(image);
     let mut mem = Memory {
         value: init.clone(),
@@ -206,8 +199,24 @@ pub fn check_memory_log(execution: &Execution) -> bool {
     produced == consumed
 }
 
+/// Memory at timestamp 0: the image, with the input window's header set to the input's byte
+/// length, 4·len, and the input after it. None if the input doesn't fit the window.
+pub(crate) fn initial_memory(
+    image: &ProgramImage,
+    input: &[u32],
+) -> Option<Box<[u32; abi::WORDS]>> {
+    if input.len() > capacity(&abi::INPUT) {
+        return None;
+    }
+    let mut init = image.words.clone();
+    let header = abi::INPUT.start as usize / 4;
+    init[header] = 4 * input.len() as u32;
+    init[header + 1..][..input.len()].copy_from_slice(input);
+    Some(init)
+}
+
 /// The number of payload words `window` can hold: all its words but the header.
-fn capacity(window: &Range<u32>) -> usize {
+pub(crate) fn capacity(window: &Range<u32>) -> usize {
     ((window.end - window.start) / 4 - 1) as usize
 }
 

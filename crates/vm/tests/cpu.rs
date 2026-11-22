@@ -1,7 +1,13 @@
-//! The CPU AIR. fib(10) and gcd(1071, 462) each give a 2¹⁴-row trace whose proof verifies, and
-//! so does a hand-assembled program that runs all 21 operations. On fib(10), a flipped bit of c
-//! fails the adder and a changed rd fails the fetch: the pre-check refuses each, and its
-//! unchecked proof fails at ζ.
+//! The CPU AIR. fib(10) and gcd(1071, 462) each give a 2¹⁴-row trace whose proof of journal [55]
+//! or [21] verifies, and so does a hand-assembled program that runs all 21 operations. On fib(10),
+//! a flipped bit of c fails the adder, a changed rd the fetch, a wrong rs1 value the memory bus
+//! and two swapped prev_ts of x0 the ordering: the pre-check refuses each, and its unchecked proof
+//! fails at ζ. Claiming the journal [56] fails the journal constraint, and the honest proof fails
+//! at ζ against that claim; with fin forged to match, the bus refuses the trace instead, and its
+//! unchecked proof fails at ζ. An ignored test times the guests' proofs.
+//!
+//! The transcripts absorb only the exit code, so each test isolates the AIR's own checks. Binding
+//! the whole statement into the transcript belongs to `vm::prove` and `vm::verify`, a later stage.
 
 mod common;
 
@@ -15,40 +21,52 @@ use std::time::Instant;
 use vm::cpu::{self, CpuAir};
 use vm::decode::Op;
 use vm::elf::{self, ProgramImage};
-use vm::emu;
+use vm::emu::{self, Execution};
 
-/// A transcript seeded with the statement, the exit code.
+/// A transcript seeded with the exit code, the only part of the statement it absorbs.
 fn transcript(exit_code: u32) -> Transcript {
     let mut t = Transcript::new();
     t.absorb(b"exit code", &exit_code.to_le_bytes());
     t
 }
 
-/// The AIR and trace of a guest's run on `input`. The guests exit 0.
-fn setup(bytes: &[u8], input: &[u32]) -> (CpuAir, Matrix) {
+/// A guest's image, its run on `input`, the AIR claiming the run's journal, and its trace. The
+/// guests exit 0.
+fn setup(bytes: &[u8], input: &[u32]) -> (ProgramImage, Execution, CpuAir, Matrix) {
     let image = elf::load(bytes).unwrap();
     let execution = emu::run(&image, input).unwrap();
-    let air = CpuAir::new(&image, 0);
+    let air = CpuAir::new(&image, input, execution.journal(), 0);
     let trace = air.trace(&execution);
-    (air, trace)
+    (image, execution, air, trace)
 }
 
-/// A copy of `m` with the cell at row r, column c set to x.
-fn with_cell(m: &Matrix, r: usize, c: usize, x: Fp) -> Matrix {
+/// `setup` for fib(10), whose journal is [55].
+fn fib10() -> (ProgramImage, Execution, CpuAir, Matrix) {
+    let [fib, _] = common::guests();
+    setup(&fib, &[10])
+}
+
+/// The row of fib's first register-register `add`: op is Add's op + 1, and b_imm is 0.
+fn first_add(trace: &Matrix) -> usize {
+    let add = Fp::from_u32(Op::Add as u32 + 1);
+    let is_add = |row: &[Fp]| row[cpu::OP] == add && row[cpu::B_IMM] == Fp::ZERO;
+    (0..trace.height()).find(|&r| is_add(trace.row(r))).unwrap()
+}
+
+/// A copy of `m` with row r changed by `edit`.
+fn with_row(m: &Matrix, r: usize, edit: impl FnOnce(&mut [Fp])) -> Matrix {
     let mut values: Vec<Fp> = (0..m.height()).flat_map(|i| m.row(i)).copied().collect();
-    values[r * m.width() + c] = x;
+    edit(&mut values[r * m.width()..][..m.width()]);
     Matrix::new(m.width(), values)
 }
 
-/// fib(10)'s AIR and trace, and the row of its first register-register `add`: op is Add's op + 1,
-/// and b_imm is 0.
-fn fib_add() -> (CpuAir, Matrix, usize) {
-    let [fib, _] = common::guests();
-    let (air, trace) = setup(&fib, &[10]);
-    let add = Fp::from_u32(Op::Add as u32 + 1);
-    let is_add = |row: &[Fp]| row[cpu::OP] == add && row[cpu::B_IMM] == Fp::ZERO;
-    let r = (0..trace.height()).find(|&r| is_add(trace.row(r))).unwrap();
-    (air, trace, r)
+/// The tag of the unbalanced tuple in `prove`'s refusal of `trace`, for a run that exits 0, if it
+/// refuses it for one.
+fn unbalanced(air: &CpuAir, trace: &Matrix) -> Option<u32> {
+    match prove(air, trace, &mut transcript(0)) {
+        Err(ProveError::Bus { tuple }) => Some(tuple[0].to_u32()),
+        _ => None,
+    }
 }
 
 /// `verify`'s verdict on `prove_unchecked`'s proof of `trace`, for a run that exits 0.
@@ -60,9 +78,10 @@ fn unchecked(air: &CpuAir, trace: &Matrix) -> Result<(), VerifyError> {
 #[test]
 fn guests_prove_and_verify() {
     let [fib, gcd] = common::guests();
-    let runs: [(&[u8], &[u32]); 2] = [(&fib, &[10]), (&gcd, &[1071, 462])];
-    for (bytes, input) in runs {
-        let (air, trace) = setup(bytes, input);
+    let runs: [(&[u8], &[u32], u32); 2] = [(&fib, &[10], 55), (&gcd, &[1071, 462], 21)];
+    for (bytes, input, result) in runs {
+        let (_, execution, air, trace) = setup(bytes, input);
+        assert_eq!(execution.journal(), [result]);
         assert_eq!(trace.height(), 1 << 14);
         let proof = prove(&air, &trace, &mut transcript(0)).unwrap();
         let verdict = verify(&air, trace.height(), &proof, &mut transcript(0));
@@ -72,8 +91,9 @@ fn guests_prove_and_verify() {
 
 #[test]
 fn a_flipped_c_bit_fails_a_constraint() {
-    let (air, trace, r) = fib_add();
-    let bad = with_cell(&trace, r, cpu::C, Fp::ONE - trace.row(r)[cpu::C]);
+    let (.., air, trace) = fib10();
+    let r = first_add(&trace);
+    let bad = with_row(&trace, r, |row| row[cpu::C] = Fp::ONE - row[cpu::C]);
     // c₀ is still a bit, so its booleanity holds, and row r − 1 reads only clk, active and pc from
     // row r. Constraints 0–163 read c only for booleanity, so the first to fail is the first that
     // reads c's value: 164, the adder's low limb, lo(a) + lo(b) − lo(c) − 2¹⁶·k0.
@@ -88,14 +108,75 @@ fn a_flipped_c_bit_fails_a_constraint() {
 
 #[test]
 fn a_changed_rd_fails_the_fetch() {
-    let (air, trace, r) = fib_add();
-    // Another nonzero register, so rd_zero stays right. No `eval` constraint reads rd, so only the
-    // fetch tuple changes, and the program table no longer supplies it.
+    let (.., air, trace) = fib10();
+    let r = first_add(&trace);
+    // Another nonzero register, so rd_zero stays right. No `eval` constraint reads rd, so only bus
+    // tuples change: the fetch tuple, which the program table no longer supplies, and the rd
+    // access's. FETCH is the least tag, so a FETCH tuple is reported.
     let rd = trace.row(r)[cpu::RD].to_u32();
-    let bad = with_cell(&trace, r, cpu::RD, Fp::from_u32(rd % 31 + 1));
-    let refused = prove(&air, &bad, &mut transcript(0));
-    assert!(matches!(refused, Err(ProveError::Bus { .. })));
+    let bad = with_row(&trace, r, |row| row[cpu::RD] = Fp::from_u32(rd % 31 + 1));
+    assert_eq!(unbalanced(&air, &bad), Some(cpu::FETCH));
     assert_eq!(unchecked(&air, &bad), Err(VerifyError::Zeta));
+}
+
+#[test]
+fn a_wrong_rs1_value_fails_the_memory_bus() {
+    let (_, mut execution, air, trace) = fib10();
+    let cycle = &mut execution.cycles[first_add(&trace)];
+    // rs1 reads a, one more than it holds, and rd, which isn't x0, gets c = a + v2.
+    assert_ne!(cycle.rd.word, 0);
+    let a = cycle.rs1.old.wrapping_add(1);
+    (cycle.rs1.old, cycle.rs1.new, cycle.rd.new) = (a, a, a.wrapping_add(cycle.rs2.old));
+    // The builder recomputes c, the carries and the flags from this a, so every `eval` constraint
+    // holds, and the fetch, whose tuples come first, still balances. But the rs1 read consumes
+    // (rs1, prev_ts, a), which no access produced.
+    let bad = air.trace(&execution);
+    assert_eq!(unbalanced(&air, &bad), Some(cpu::MEM));
+    assert_eq!(unchecked(&air, &bad), Err(VerifyError::Zeta));
+}
+
+#[test]
+fn swapped_x0_reads_fail_the_ordering() {
+    let (.., air, trace) = fib10();
+    // Row 0, `lui sp`, is ADD x0 + imm: it reads x0 as rs1 at ts 1, after init at 0, and as rs2 at
+    // ts 2, after rs1.
+    let row = trace.row(0);
+    assert_eq!(row[cpu::RS1..=cpu::RS2], [Fp::ZERO; 2]);
+    assert_eq!(row[cpu::PREV_TS..cpu::PREV_TS + 2], [Fp::ZERO, Fp::ONE]);
+    // Swapped, rs1 consumes its own output, (0, 1, 0), and rs2 init, (0, 0, 0): the MEM multiset
+    // is unchanged, and no `eval` constraint reads prev_ts. But rs1's prev_ts isn't below its ts:
+    // the gaps are now −1 and 1, and with r = 0 they give q = −1/4 and 1/4, which no row supplies.
+    // So FETCH and MEM balance, and [RANGE, 0] has lost row 0's two q = 0 lookups: it is the least
+    // unbalanced tuple.
+    let bad = with_row(&trace, 0, |row| row.swap(cpu::PREV_TS, cpu::PREV_TS + 1));
+    let refused = prove(&air, &bad, &mut transcript(0)).err();
+    let tuple = vec![Fp::from_u32(cpu::RANGE), Fp::ZERO];
+    assert_eq!(refused, Some(ProveError::Bus { tuple }));
+    assert_eq!(unchecked(&air, &bad), Err(VerifyError::Zeta));
+}
+
+#[test]
+fn a_wrong_journal_fails() {
+    let (image, _, honest, trace) = fib10();
+    let wrong = CpuAir::new(&image, &[10], &[56], 0);
+    // The trace is honest, and only constraints 254–255 read out. They hold on the header's row,
+    // 4 in both claims, so the first to fail is 254 on the next, the payload word's row, where
+    // fin = 55 but out = 56.
+    let payload = abi::JOURNAL.start as usize / 4 + 1;
+    let refused = prove(&wrong, &trace, &mut transcript(0)).err();
+    let expected = ProveError::Constraint {
+        row: payload,
+        constraint: 254,
+    };
+    assert_eq!(refused, Some(expected));
+    let proof = prove(&honest, &trace, &mut transcript(0)).unwrap();
+    let verdict = verify(&wrong, trace.height(), &proof, &mut transcript(0));
+    assert_eq!(verdict, Err(VerifyError::Zeta));
+    // With fin forged to 56, 254 holds and the fetch still balances, but the final tuple consumes
+    // (payload, fts, 56, 0), which no access produced: the guest's SW wrote 55.
+    let forged = with_row(&trace, payload, |row| row[cpu::FIN] = Fp::from_u32(56));
+    assert_eq!(unbalanced(&wrong, &forged), Some(cpu::MEM));
+    assert_eq!(unchecked(&wrong, &forged), Err(VerifyError::Zeta));
 }
 
 #[test]
@@ -193,7 +274,7 @@ fn every_operation_proves() {
     for (reg, value) in registers {
         assert_eq!(execution.fin[reg], value, "x{reg}");
     }
-    let air = CpuAir::new(&image, 7);
+    let air = CpuAir::new(&image, &[], &[], 7);
     let trace = air.trace(&execution);
     // Each operation's selector is set on some row.
     let executed = |op| (0..trace.height()).any(|r| trace.row(r)[cpu::SEL + op] == Fp::ONE);
@@ -212,7 +293,7 @@ fn timing() {
         ("gcd(1071, 462)", &gcd, &[1071, 462]),
     ];
     for (name, bytes, input) in runs {
-        let (air, trace) = setup(bytes, input);
+        let (.., air, trace) = setup(bytes, input);
         let start = Instant::now();
         let proof = prove(&air, &trace, &mut transcript(0)).unwrap();
         let proved = start.elapsed();
@@ -221,12 +302,13 @@ fn timing() {
         let verified = start.elapsed();
         assert_eq!(verdict, Ok(()));
         let (n, main, public) = (trace.height(), air.width(), air.public_columns().len());
-        // A query's aux row has the aux width. `eval`'s constraints are counted on zero rows, at
-        // any point off H, and the bus adds 3: the helper's, Z's transition and is_first·Z.
+        // A query's aux row has the aux width, A = 4(K + 1) for K helpers. `eval`'s constraints
+        // are counted on zero rows, at any point off H, and the bus adds K + 2: the helpers', Z's
+        // transition and is_first·Z.
         let aux = proof.queries[0][1].row.len();
         let zeros = vec![Fp::ZERO; main + public];
         let (row, sel) = (&zeros[..main], Selectors::<Fp>::at(n, Fp::GENERATOR));
-        let constraints = air.eval(row, row, &zeros[main..], &sel).len() + 3;
+        let constraints = air.eval(row, row, &zeros[main..], &sel).len() + aux / 4 + 1;
         let size = proof.to_bytes().len();
         println!(
             "{name}: n = {n}, {main} main, {public} public and {aux} aux columns, {constraints} \
