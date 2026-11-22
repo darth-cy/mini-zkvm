@@ -53,13 +53,24 @@ impl MerkleTree {
     }
 }
 
-/// Whether (row, path) opens leaf `index` under `root`. It hashes the leaf, then folds in the
-/// path from the bottom up: at each level the index's low bit says whether the running hash is
-/// the left (0) or the right (1) child, and the index shifts right. It accepts if and only if the
-/// index ends at 0 and the result equals the root. Without the index check, index + 2^{path.len()}
-/// would verify with the same path. A path of the wrong length cannot verify, because the
-/// 0x00/0x01 prefixes stop a node from passing as a leaf, and a leaf as a node.
-pub fn verify(root: &[u8; 32], mut index: usize, row: &[Fp], path: &[[u8; 32]]) -> bool {
+/// Whether (row, path) opens leaf `index` of a `leaves`-leaf tree under `root`. The leaf count
+/// must come from the verifier, never from the opening. Under an untrusted depth, a prover can
+/// build an unbalanced tree in which one index opens to different rows at different depths, and
+/// the 0x00/0x01 prefixes do not prevent it. So it requires index < leaves and exactly
+/// log₂ leaves siblings. It then hashes the leaf and folds in the path from the bottom up: at
+/// each level the index's low bit says whether the running hash is the left (0) or the right (1)
+/// child, and the index shifts right.
+pub fn verify(
+    root: &[u8; 32],
+    leaves: usize,
+    mut index: usize,
+    row: &[Fp],
+    path: &[[u8; 32]],
+) -> bool {
+    assert!(leaves.is_power_of_two());
+    if index >= leaves || path.len() != leaves.trailing_zeros() as usize {
+        return false;
+    }
     let mut hash = leaf_hash(row);
     for sibling in path {
         hash = if index & 1 == 0 {
@@ -69,7 +80,7 @@ pub fn verify(root: &[u8; 32], mut index: usize, row: &[Fp], path: &[[u8; 32]]) 
         };
         index >>= 1;
     }
-    index == 0 && hash == *root
+    hash == *root
 }
 
 /// H(0x00 ‖ row), each element as the 4 little-endian bytes of its canonical value.
@@ -125,7 +136,7 @@ mod tests {
             let (row, path) = tree.open(i);
             assert_eq!(row, m.row(i));
             assert_eq!(path.len(), 12);
-            assert!(verify(&root, i, &row, &path));
+            assert!(verify(&root, N, i, &row, &path));
         }
     }
 
@@ -139,16 +150,31 @@ mod tests {
             for c in 0..4 {
                 let mut bad = row.clone();
                 bad[c] = bad[c] + Fp::ONE;
-                assert!(!verify(&root, i, &bad, &path));
+                assert!(!verify(&root, N, i, &bad, &path));
             }
             for level in 0..path.len() {
                 let mut bad = path.clone();
                 bad[level][rng.u32() as usize % 32] ^= 1;
-                assert!(!verify(&root, i, &row, &bad));
+                assert!(!verify(&root, N, i, &row, &bad));
             }
-            assert!(!verify(&root, i ^ 1, &row, &path));
-            assert!(!verify(&root, i + N, &row, &path));
+            assert!(!verify(&root, N, i ^ 1, &row, &path));
+            assert!(!verify(&root, N, i + N, &row, &path));
         }
+    }
+
+    #[test]
+    fn the_leaf_count_pins_the_depth() {
+        // An unbalanced tree, root = H(0x01 ‖ h ‖ leaf(x)) with h = H(0x01 ‖ s ‖ leaf(y)): index 1
+        // opens to x at depth 1 and to y at depth 2. Each opening verifies only under its own
+        // leaf count, so a trusted count makes the opening binding.
+        let (x, y, s) = ([Fp::from_u32(1)], [Fp::from_u32(2)], [3; 32]);
+        let h = node_hash(&s, &leaf_hash(&y));
+        let root = node_hash(&h, &leaf_hash(&x));
+        let (path_x, path_y) = ([h], [s, leaf_hash(&x)]);
+        assert!(verify(&root, 2, 1, &x, &path_x));
+        assert!(!verify(&root, 2, 1, &y, &path_y));
+        assert!(verify(&root, 4, 1, &y, &path_y));
+        assert!(!verify(&root, 4, 1, &x, &path_x));
     }
 
     #[test]
@@ -158,7 +184,7 @@ mod tests {
         let (root, tree) = commit(&m);
         assert_eq!(root, sha256(&[0, 1, 0, 0, 0, 0, 0, 0, 0x78]));
         let (row, path) = tree.open(0);
-        assert!(path.is_empty() && verify(&root, 0, &row, &path));
+        assert!(path.is_empty() && verify(&root, 1, 0, &row, &path));
         // Two rows: the root is H(0x01 ‖ leaf 0 ‖ leaf 1).
         let m = Matrix::new(1, vec![Fp::from_u32(1), Fp::from_u32(2)]);
         let (leaf0, leaf1) = (sha256(&[0, 1, 0, 0, 0]), sha256(&[0, 2, 0, 0, 0]));

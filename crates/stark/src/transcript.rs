@@ -19,36 +19,38 @@ impl Transcript {
         Transcript { state: [0; 32] }
     }
 
-    /// state ← H(state ‖ 0x00 ‖ label ‖ len ‖ bytes), where len is bytes.len() as an 8-byte
-    /// little-endian u64. Labels are `'static` protocol constants, the same for prover and
-    /// verifier, so they need no length prefix. len makes the extent of the bytes unambiguous.
-    /// The 0x00 here and the 0x01 of a squeeze keep absorbs and squeezes apart.
-    pub fn absorb(&mut self, label: &'static [u8], bytes: &[u8]) {
+    /// state ← H(state ‖ 0x00 ‖ |label| ‖ label ‖ |bytes| ‖ bytes), with each length as an
+    /// 8-byte little-endian u64. With the lengths the input parses uniquely, so two different
+    /// (label, bytes) pairs never hash the same bytes. Without |label|, absorb(b"x", &[0]) and
+    /// absorb(b"x\x01", &[]) would collide. The 0x00 here and the 0x01 of a squeeze keep absorbs
+    /// and squeezes apart.
+    pub fn absorb(&mut self, label: &[u8], bytes: &[u8]) {
         let mut hasher = Sha256::new();
         hasher.update(&self.state);
         hasher.update(&[0x00]);
-        hasher.update(label);
-        hasher.update(&(bytes.len() as u64).to_le_bytes());
-        hasher.update(bytes);
+        for part in [label, bytes] {
+            hasher.update(&(part.len() as u64).to_le_bytes());
+            hasher.update(part);
+        }
         self.state = hasher.finalize();
     }
 
     /// One `absorb` of 4·xs.len() bytes: each element's canonical value (`Fp::to_u32`) as 4
     /// little-endian bytes, the same encoding as a Merkle leaf's row.
-    pub fn absorb_fp(&mut self, label: &'static [u8], xs: &[Fp]) {
+    pub fn absorb_fp(&mut self, label: &[u8], xs: &[Fp]) {
         let bytes: Vec<u8> = xs.iter().flat_map(|x| x.to_u32().to_le_bytes()).collect();
         self.absorb(label, &bytes);
     }
 
     /// `absorb_fp` of the flattened slice, each element's coefficients c₀, c₁, c₂, c₃ in order:
     /// one `absorb` of 16·xs.len() bytes.
-    pub fn absorb_fp4(&mut self, label: &'static [u8], xs: &[Fp4]) {
+    pub fn absorb_fp4(&mut self, label: &[u8], xs: &[Fp4]) {
         let flat: Vec<Fp> = xs.iter().flat_map(|x| x.0).collect();
         self.absorb_fp(label, &flat);
     }
 
     /// One `absorb` of the root's 32 bytes.
-    pub fn absorb_root(&mut self, label: &'static [u8], root: &[u8; 32]) {
+    pub fn absorb_root(&mut self, label: &[u8], root: &[u8; 32]) {
         self.absorb(label, root);
     }
 
@@ -102,7 +104,7 @@ mod tests {
 
     /// A short protocol: typed absorbs, one challenge of each kind, then `absorbs` in order,
     /// then 8 Fp4 challenges.
-    fn run(absorbs: &[(&'static [u8], &[u8])]) -> Draws {
+    fn run(absorbs: &[(&[u8], &[u8])]) -> Draws {
         let mut t = Transcript::new();
         t.absorb_root(b"root", &[7; 32]);
         t.absorb_fp(b"values", &[Fp::from_u32(1), Fp::from_u32(P - 1)]);
@@ -128,7 +130,7 @@ mod tests {
 
     #[test]
     fn same_absorbs_give_same_challenges() {
-        let absorbs: &[(&'static [u8], &[u8])] = &[(b"x", b"hello"), (b"y", b"world")];
+        let absorbs: &[(&[u8], &[u8])] = &[(b"x", b"hello"), (b"y", b"world")];
         assert_eq!(run(absorbs), run(absorbs));
     }
 
@@ -149,12 +151,24 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_byte_between_label_and_bytes_changes_every_later_challenge() {
+        assert_diverge(&run(&[(b"x", &[0])]), &run(&[(b"x\x01", &[])]));
+    }
+
+    #[test]
     fn absorbs_and_squeezes_follow_the_documented_encoding() {
         // absorb_fp4 of 1 + 2X + 3X² + (p − 1)X³ into the empty transcript.
         let mut t = Transcript::new();
         t.absorb_fp4(b"c", &[Fp4([1, 2, 3, P - 1].map(Fp::from_u32))]);
         let coeffs = [1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0x78];
-        let input: [&[u8]; 4] = [&[0; 32], b"\x00c", &16u64.to_le_bytes(), &coeffs];
+        let input: [&[u8]; 6] = [
+            &[0; 32],
+            &[0x00],
+            &1u64.to_le_bytes(),
+            b"c",
+            &16u64.to_le_bytes(),
+            &coeffs,
+        ];
         let mut state = sha256(&input.concat());
         assert_eq!(t.state, state);
         // Replay the squeezes: state ← H(state ‖ 0x01), then its first 4 bytes, little-endian.
