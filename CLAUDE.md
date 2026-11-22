@@ -32,7 +32,7 @@ BabyBear. No recursion, no precompiles, no zero-knowledge. The only guests are
 - `crates/field`: BabyBear `Fp` (Montgomery form) and `Fp4 = Fp[X]/(X^4 − 11)`.
 - `crates/poly`: NTT, coset LDE, Horner, Lagrange and `eval_sparse`, the AIR
   selectors, and the row-major trace `Matrix`.
-- `crates/stark`: `hash` (SHA-256), `merkle` (commitments to matrix rows) and
-  `transcript` (Fiat–Shamir).
-- Later stages add `stark::{fri, air, prover, verifier}`, `crates/abi`,
-  `crates/vm`, `guest-sdk/`, and the separate `guests/` workspace.
+- `crates/stark`: `hash` (SHA-256), `merkle` (commitments to matrix rows),
+  `transcript` (Fiat–Shamir) and `fri` (the low-degree test).
+- Later stages add `stark::{air, prover, verifier}`, `crates/abi`, `crates/vm`,
+  `guest-sdk/`, and the separate `guests/` workspace.
