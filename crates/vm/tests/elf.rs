@@ -8,14 +8,9 @@ use std::fs;
 use std::path::Path;
 use vm::elf;
 
-/// The guests' ELFs, fib and gcd, built in their default target directory, `guests/target`.
-fn guests() -> [Vec<u8>; 2] {
-    common::build_guests(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../guests/target"))
-}
-
 #[test]
 fn guests_load() {
-    for bytes in guests() {
+    for bytes in common::guests() {
         let image = elf::load(&bytes).unwrap();
         assert_eq!(image.entry, 0x1000);
         assert!(abi::RAM.start <= image.code.start && image.code.end <= abi::RAM.end);
@@ -31,7 +26,7 @@ fn identity_survives_a_rebuild() {
     }
     let rebuilt = common::build_guests(&fresh);
     let identities = |elfs: [Vec<u8>; 2]| elfs.map(|bytes| elf::load(&bytes).unwrap().identity());
-    let ids = identities(guests());
+    let ids = identities(common::guests());
     assert_eq!(ids, identities(rebuilt));
     assert_ne!(ids[0], ids[1]);
 }
@@ -45,14 +40,14 @@ fn rejects_the_host_binary() {
 
 #[test]
 fn rejects_another_machine() {
-    let [mut fib, _] = guests();
+    let [mut fib, _] = common::guests();
     fib[18..20].copy_from_slice(&62u16.to_le_bytes()); // e_machine: x86-64
     assert_eq!(elf::load(&fib).err(), Some("not RISC-V"));
 }
 
 #[test]
 fn rejects_truncations() {
-    let [fib, _] = guests();
+    let [fib, _] = common::guests();
     let header_only = elf::load(&fib[..52]).err();
     assert_eq!(header_only, Some("program headers outside the file"));
     // Cut halfway through the executable segment, found from the program headers: e_phoff at
