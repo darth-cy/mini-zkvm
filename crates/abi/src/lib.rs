@@ -32,5 +32,10 @@ pub const INPUT: Range<u32> = 0xE000..0xF000;
 /// The journal window, where the guest commits its public output.
 pub const JOURNAL: Range<u32> = 0xF000..0x1_0000;
 
+/// The number of payload words `window` can hold: all its words but the header.
+pub fn capacity(window: &Range<u32>) -> usize {
+    ((window.end - window.start) / 4 - 1) as usize
+}
+
 /// The ecall that halts the guest with the exit status in a0.
 pub const EXIT: u32 = 93;

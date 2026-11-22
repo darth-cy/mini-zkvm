@@ -7,7 +7,7 @@
 //! unchecked proof fails at ζ. An ignored test times the guests' proofs.
 //!
 //! The transcripts absorb only the exit code, so each test isolates the AIR's own checks. Binding
-//! the whole statement into the transcript belongs to `vm::prove` and `vm::verify`, a later stage.
+//! the whole statement into the transcript is `vm::transcript`'s job, tested in tests/zkvm.rs.
 
 mod common;
 

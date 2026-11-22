@@ -9,7 +9,7 @@
 
 #![no_std]
 
-use abi::{EXIT, INPUT, JOURNAL, STACK_TOP};
+use abi::{EXIT, INPUT, JOURNAL, STACK_TOP, capacity};
 use core::arch::{asm, global_asm};
 use core::ops::Range;
 use core::ptr::{read_volatile, write_volatile};
@@ -54,11 +54,6 @@ pub fn exit(code: i32) -> ! {
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     exit(101)
-}
-
-/// The number of payload words `window` can hold: all its words but the header.
-fn capacity(window: &Range<u32>) -> usize {
-    ((window.end - window.start) / 4 - 1) as usize
 }
 
 /// The payload of `window`: the words after its header, as many as cover the header's byte

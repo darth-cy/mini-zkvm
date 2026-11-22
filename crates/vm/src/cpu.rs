@@ -58,7 +58,8 @@
 
 use crate::decode::{Instruction, Op, ProgramTable};
 use crate::elf::ProgramImage;
-use crate::emu::{Execution, capacity, initial_memory};
+use crate::emu::{Execution, initial_memory};
+use abi::capacity;
 use field::Fp;
 use poly::{Matrix, Selectors};
 use stark::air::{Air, Field};

@@ -15,16 +15,13 @@
 //! The fields go in struct order, the FRI proof's in its own.
 
 use crate::air::{Air, aux_width, bus_constraints, combine, fractions, from_base};
-use crate::fri;
+use crate::fri::{self, BLOWUP};
 use crate::merkle;
 use crate::transcript::Transcript;
 use field::{Fp, Fp4, P};
-use poly::{Matrix, Selectors, horner, intt, intt_fp4, lde, ntt_fp4};
+use poly::{Matrix, Selectors, horner, intt, intt_fp4, lde, ntt_fp4, omega};
 use std::collections::BTreeMap;
 use std::iter;
-
-/// The LDE blowup, which FRI's rate 1/4 matches.
-pub(crate) const BLOWUP: usize = 4;
 
 /// Why `prove` refused a trace.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +77,8 @@ pub fn prove<A: Air>(
 
 /// `prove` without the pre-check, and ignoring the quotient's degree: it runs the protocol on any
 /// trace of the right shape, satisfying or not, and never panics on a bad one. It is `pub` only
-/// because cargo features are banned and later crates' tamper tests need it.
+/// because cargo features are banned and the stark and vm integration tests' cheating provers
+/// need it.
 pub fn prove_unchecked<A: Air>(air: &A, trace: &Matrix, transcript: &mut Transcript) -> Proof {
     run(air, trace, transcript).0
 }
@@ -127,8 +125,8 @@ fn lifted_interactions<A: Air>(air: &A, local: &[Fp], public: &[Fp]) -> Vec<(Fp4
 fn check<A: Air>(air: &A, trace: &Matrix) -> Result<(), ProveError> {
     let n = height(air, trace);
     let public = public_trace(air, n);
-    let omega = Fp::two_adic_root(n.ilog2() as usize);
-    let w_last = omega.pow(n as u64 - 1);
+    let w = omega(n);
+    let w_last = w.pow(n as u64 - 1);
     // The selectors' closed forms are 0/0 on H, so their values there are set directly.
     let mut w_r = Fp::ONE;
     for r in 0..n {
@@ -143,7 +141,7 @@ fn check<A: Air>(air: &A, trace: &Matrix) -> Result<(), ProveError> {
         if let Some(constraint) = constraints.iter().position(|&c| c != Fp::ZERO) {
             return Err(ProveError::Constraint { row: r, constraint });
         }
-        w_r = w_r * omega;
+        w_r = w_r * w;
     }
     // Each tuple's summed multiplicity, keyed by its canonical values.
     let mut sums: BTreeMap<Vec<u32>, Fp> = BTreeMap::new();
@@ -194,7 +192,7 @@ fn run<A: Air>(air: &A, trace: &Matrix, transcript: &mut Transcript) -> (Proof, 
     let alpha = transcript.challenge_fp4();
 
     // 3. The quotient on D, where LDE row i's next row is row (i + 4) mod 4n.
-    let w_size = Fp::two_adic_root(size.ilog2() as usize);
+    let w_size = omega(size);
     let coset: Vec<Fp> = iter::successors(Some(Fp::GENERATOR), |&x| Some(x * w_size))
         .take(size)
         .collect();
@@ -248,7 +246,7 @@ fn run<A: Air>(air: &A, trace: &Matrix, transcript: &mut Transcript) -> (Proof, 
     for chunk in chunks {
         polys.extend((0..4).map(|c| chunk.iter().map(|x| x.0[c]).collect()));
     }
-    let zeta_omega = zeta * Fp::two_adic_root(n.ilog2() as usize);
+    let zeta_omega = zeta * omega(n);
     let at_zeta: Vec<Fp4> = polys.iter().map(|p| horner(p, zeta)).collect();
     let at_zeta_omega: Vec<Fp4> = polys[..w + a]
         .iter()
