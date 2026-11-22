@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "abi"
+version = "0.1.0"
+
+[[package]]
 name = "field"
 version = "0.1.0"
 
@@ -19,4 +23,12 @@ version = "0.1.0"
 dependencies = [
  "field",
  "poly",
+]
+
+[[package]]
+name = "vm"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "stark",
 ]

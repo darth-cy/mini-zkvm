@@ -1,0 +1,11 @@
+[package]
+name = "vm"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+abi = { path = "../abi" }
+stark = { path = "../stark" }
+
+[lints]
+workspace = true

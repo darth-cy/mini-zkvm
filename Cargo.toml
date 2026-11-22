@@ -1,5 +1,7 @@
 [workspace]
-members = ["crates/field", "crates/poly", "crates/stark"]
+members = ["crates/abi", "crates/field", "crates/poly", "crates/stark", "crates/vm"]
+# guest-sdk/ and the guests/ workspace build for riscv32i-unknown-none-elf, apart from the host.
+exclude = ["guest-sdk", "guests"]
 resolver = "3"
 
 [workspace.package]
