@@ -4,12 +4,12 @@
 //! answers a malformed proof with an error, never a panic.
 
 use crate::air::{Air, aux_width, bus_constraints, combine, from_base};
-use crate::fri;
+use crate::fri::{self, BLOWUP};
 use crate::merkle;
-use crate::prover::{BLOWUP, Proof, RowOpening, deep};
+use crate::prover::{Proof, RowOpening, deep};
 use crate::transcript::Transcript;
 use field::{Fp, Fp4};
-use poly::{Selectors, eval_sparse};
+use poly::{Selectors, eval_sparse, omega};
 
 /// Why `verify` rejected a proof.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,8 +78,8 @@ pub fn verify<A: Air>(
     if proof.queries.len() != opened.len() || proof.queries.iter().any(wrong_widths) {
         return Err(VerifyError::Malformed);
     }
-    let zeta_omega = zeta * Fp::two_adic_root(n.ilog2() as usize);
-    let w_size = Fp::two_adic_root(size.ilog2() as usize);
+    let zeta_omega = zeta * omega(n);
+    let w_size = omega(size);
     for (&(i, value), rows) in opened.iter().zip(&proof.queries) {
         for (root, opening) in proof.roots.iter().zip(rows) {
             if !merkle::verify(root, size, i, &opening.row, &opening.path) {

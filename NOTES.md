@@ -11,6 +11,9 @@ OBJDUMP="$(rustc --print sysroot)/lib/rustlib/aarch64-apple-darwin/bin/llvm-objd
   | awk '/^ *[0-9a-f]+:/ {print $2}' | sort -u
 ```
 
+The sysroot has `llvm-objdump` only with the `llvm-tools` component, which `rust-toolchain.toml`
+doesn't pin: add it with `rustup component add llvm-tools`.
+
 `-M no-aliases` prints the instructions themselves rather than pseudo-instructions such as `li`,
 `mv`, `j`, `ret`, `beqz` and `snez`.
 
@@ -89,3 +92,38 @@ From `cargo test -p vm --release --test cpu -- --ignored --nocapture`:
 | ----- | --------- | --: | -----: | -----: | ------------: |
 | fib   | 10        | 2¹⁴ | 3.85 s | 7.5 ms | 446,212 bytes |
 | gcd   | 1071, 462 | 2¹⁴ | 3.83 s | 7.5 ms | 446,212 bytes |
+
+## S10: the zkVM end to end
+
+The attack gallery in `tests/zkvm.rs`, on fib(10) unless stated: each cheat, what the pre-check
+names, and `vm::verify`'s error. Each cheat has an honest twin that verifies.
+
+- A false output [56] or exit code 1, or the proof replayed under input [11] or gcd's ELF: the
+  proof is honest, so the pre-check names nothing, but the statement differs, so ζ does:
+  Stark(Zeta).
+- A flipped ALU bit, c₀ of the first `add`: constraint 164, the adder's low limb; Stark(Zeta).
+- A changed instruction field, that `add`'s rd: an unbalanced FETCH tuple, the honest one, which
+  no row fetches now; Stark(Zeta).
+- A stale read, cycle 9's rs1 returning a0 from before cycle 7's write: a MEM tuple consumed twice;
+  Stark(Zeta).
+- A future read, row 0's two prev_ts swapped: [RANGE, 0], missing row 0's two lookups;
+  Stark(Zeta).
+- A store to x16, a 6-word program's `sw` to byte 0x40, run by `emu::run_unguarded`: constraint
+  239, the address guard; Stark(Zeta).
+- Proof edits, one per section: Zeta for the roots and the values at ζ and ζω, which come before
+  ζ's check, and Opening for FRI and the trace openings, after it. log₂ n = 13 is Malformed and 15
+  is Zeta, and a bit flipped every 4099 bytes fails to parse or to verify.
+- The transcript binding: another program, log₂ n, input, output or exit code, or a word moved
+  between the input and the output, changes the first challenge.
+
+The bench is `cargo test -p vm --release --test zkvm -- --ignored --nocapture`. Its table, with the
+design end to end, is in `docs/ARCHITECTURE.md`.
+
+The end-to-end cleanup:
+
+- `Fp::batch_inverse` and `Fp4::from_u32` are gone, as no stage used them.
+- One FRI `BLOWUP`, which the prover and the verifier import.
+- `poly::omega` is public and gives ω_n everywhere.
+- `abi::capacity` is shared by the SDK and the host.
+- One Horner `combine` in `stark::air`, for the α-combination, the fingerprints and Fp4 columns.
+- The empty `.keep` is gone.

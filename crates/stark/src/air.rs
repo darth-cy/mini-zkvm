@@ -66,9 +66,9 @@ pub(crate) fn aux_width<A: Air>(air: &A) -> usize {
     4 * (interactions.div_ceil(2) + 1)
 }
 
-/// The fingerprint d(t) = γ − Σ_j β^j·t_j, by Horner in β.
+/// The fingerprint d(t) = γ − Σ_j β^j·t_j.
 fn fingerprint(tuple: &[Fp4], gamma: Fp4, beta: Fp4) -> Fp4 {
-    gamma - tuple.iter().rev().fold(Fp4::ZERO, |acc, &t| acc * beta + t)
+    gamma - combine(tuple, beta)
 }
 
 /// Each helper as a fraction (num, den): (m₁·d₂ + m₂·d₁, d₁·d₂) for interactions 2k and 2k + 1,
@@ -118,20 +118,15 @@ pub(crate) fn bus_constraints(
     constraints
 }
 
-/// Σ_k α^k·C_k, by Horner in α.
-pub(crate) fn combine(constraints: &[Fp4], alpha: Fp4) -> Fp4 {
-    constraints
-        .iter()
-        .rev()
-        .fold(Fp4::ZERO, |acc, &c| acc * alpha + c)
+/// Σ_k x^k·v_k, by Horner in x: the α-combination Σ_k α^k·C_k of the constraints, a fingerprint's
+/// Σ_j β^j·t_j, and an Fp4 column's Σ_c X^c·v_c.
+pub(crate) fn combine(values: &[Fp4], x: Fp4) -> Fp4 {
+    values.iter().rev().fold(Fp4::ZERO, |acc, &v| acc * x + v)
 }
 
-/// Fp4 columns' values from their base columns' values v₀ … v₃, four per column: Σ_c X^c·v_c, by
-/// Horner in X. At ζ each v_c is itself in Fp4, so this is not placing v_c at coordinate c; at a
-/// coset point, where v_c ∈ Fp, it is.
+/// Fp4 columns' values from their base columns' values v₀ … v₃, four per column: Σ_c X^c·v_c. At
+/// ζ each v_c is itself in Fp4, so this is not placing v_c at coordinate c; at a coset point,
+/// where v_c ∈ Fp, it is.
 pub(crate) fn from_base(values: &[Fp4]) -> Vec<Fp4> {
-    values
-        .chunks(4)
-        .map(|v| v.iter().rev().fold(Fp4::ZERO, |acc, &v_c| acc * X + v_c))
-        .collect()
+    values.chunks(4).map(|v| combine(v, X)).collect()
 }

@@ -11,7 +11,7 @@
 use field::{Fp, Fp4};
 
 /// ω_n, the generator of H; n must be a power of two.
-fn omega(n: usize) -> Fp {
+pub fn omega(n: usize) -> Fp {
     assert!(n.is_power_of_two());
     Fp::two_adic_root(n.trailing_zeros() as usize)
 }
@@ -293,11 +293,11 @@ mod tests {
                 col
             })
             .collect();
-        let w_n = Fp::two_adic_root(n.ilog2() as usize);
+        let w_n = omega(n);
         for b in [2, 4] {
             let ext = lde(&trace, b);
             assert_eq!((ext.height(), ext.width()), (b * n, 3));
-            let w_bn = Fp::two_adic_root((b * n).ilog2() as usize);
+            let w_bn = omega(b * n);
             for i in 0..b * n {
                 let x = Fp4::from(Fp::GENERATOR * w_bn.pow(i as u64));
                 let next = ext.row((i + b) % (b * n));

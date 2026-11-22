@@ -43,13 +43,16 @@ BabyBear. No recursion, no precompiles, no zero-knowledge. The only guests are
 - `crates/stark`: `hash` (SHA-256), `merkle` (commitments to matrix rows),
   `transcript` (Fiat–Shamir), `fri` (the low-degree test), and `air`, `prover`,
   `verifier` (a univariate STARK for one AIR, with a LogUp bus).
-- `crates/abi` (`no_std`): the memory map and ecall numbers, shared by the SDK
-  and the host.
+- `crates/abi` (`no_std`): the memory map, the windows' `capacity` and the ecall
+  numbers, shared by the SDK and the host.
 - `crates/vm`: `elf` (the loader into a `ProgramImage`), `decode` (the
-  `ProgramTable` of AIR operations), `emu` (the emulator and its memory log)
-  and `cpu` (the CPU AIR, with the memory argument, and its trace builder).
+  `ProgramTable` of AIR operations), `emu` (the emulator and its memory log),
+  `cpu` (the CPU AIR, with the memory argument, and its trace builder),
+  `prove`/`verify` (the statement's prover and verifier), and the `zkvm` CLI in
+  `src/bin/zkvm.rs`.
 - `guest-sdk/`: `entry!`, crt0, input and journal access, `exit`, the panic
   handler and the linker script.
 - `guests/`: its own workspace, the two guests `fib` and `gcd` plus
   `guest-sdk/` as a member.
-- Later stages add `vm::{prove, verify}` and the CLI.
+- `docs/ARCHITECTURE.md`: the design end to end, with the security estimate,
+  the constraint inventory and the bench.

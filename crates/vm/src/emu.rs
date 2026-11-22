@@ -10,11 +10,10 @@
 //! A run halts at the EXIT ecall, or fails at the first error: input too long for its window, a pc
 //! that isn't a code word's address (after a JALR, or falling off the end of the code), an Invalid
 //! instruction, a misaligned load or store or one outside [0x1000, 0x10000), another ecall, or
-//! too many cycles.
+//! too many cycles. `run_unguarded`, a test hook, also lets loads and stores reach below 0x1000.
 
 use crate::decode::{Op, ProgramTable};
 use crate::elf::ProgramImage;
-use std::ops::Range;
 
 /// A run takes at most 2²² − 1 cycles, because its trace has a row per cycle plus at least one row
 /// after the halt, in at most 2²² rows.
@@ -68,7 +67,7 @@ impl Execution {
     /// the header's byte length, clamped to the window's capacity.
     pub fn journal(&self) -> &[u32] {
         let header = abi::JOURNAL.start as usize / 4;
-        let len = (self.fin[header].div_ceil(4) as usize).min(capacity(&abi::JOURNAL));
+        let len = (self.fin[header].div_ceil(4) as usize).min(abi::capacity(&abi::JOURNAL));
         &self.fin[header + 1..][..len]
     }
 }
@@ -82,7 +81,8 @@ pub enum Error {
     Fetch { pc: u32 },
     /// The code word at pc, `word`, is Invalid.
     Invalid { pc: u32, word: u32 },
-    /// The LW or SW at pc addresses `addr`, which isn't a multiple of 4 in [0x1000, 0x10000).
+    /// The LW or SW at pc addresses `addr`, which isn't a multiple of 4 in [0x1000, 0x10000), or
+    /// in [0, 0x10000) for `run_unguarded`.
     Address { pc: u32, addr: u32 },
     /// The ecall at pc has a7 ≠ EXIT.
     Ecall { pc: u32, a7: u32 },
@@ -92,7 +92,21 @@ pub enum Error {
 
 /// Runs `image` with `input` in the input window, until the EXIT ecall or the first error.
 pub fn run(image: &ProgramImage, input: &[u32]) -> Result<Execution, Error> {
+    execute(image, input, true)
+}
+
+/// `run` with the guard switched off: LW and SW may address any word-aligned byte below 0x10000,
+/// the registers and the guard included. It exists only for the address-pin attack test, and is
+/// `pub` because cargo features are banned. The AIR can't prove a run that addresses below 0x1000.
+pub fn run_unguarded(image: &ProgramImage, input: &[u32]) -> Result<Execution, Error> {
+    execute(image, input, false)
+}
+
+/// `run`, with LW and SW addresses word-aligned and below 0x10000, and if `guarded`, at least
+/// 0x1000.
+fn execute(image: &ProgramImage, input: &[u32], guarded: bool) -> Result<Execution, Error> {
     use Op::*;
+    let lowest = if guarded { abi::RAM.start } else { 0 };
     let init = initial_memory(image, input).ok_or(Error::InputTooLong)?;
     let table = ProgramTable::new(image);
     let mut mem = Memory {
@@ -140,7 +154,7 @@ pub fn run(image: &ProgramImage, input: &[u32]) -> Result<Execution, Error> {
             Jalr => (fall, a.wrapping_add(b) & !1),
             Lw | Sw => {
                 let addr = a.wrapping_add(b);
-                if addr % 4 != 0 || !(abi::RAM.start..abi::JOURNAL.end).contains(&addr) {
+                if addr % 4 != 0 || !(lowest..abi::JOURNAL.end).contains(&addr) {
                     return Err(Error::Address { pc, addr });
                 }
                 let access = mem.access(addr / 4, ts + 3, (ins.op == Sw).then_some(rs2.old));
@@ -205,7 +219,7 @@ pub(crate) fn initial_memory(
     image: &ProgramImage,
     input: &[u32],
 ) -> Option<Box<[u32; abi::WORDS]>> {
-    if input.len() > capacity(&abi::INPUT) {
+    if input.len() > abi::capacity(&abi::INPUT) {
         return None;
     }
     let mut init = image.words.clone();
@@ -213,11 +227,6 @@ pub(crate) fn initial_memory(
     init[header] = 4 * input.len() as u32;
     init[header + 1..][..input.len()].copy_from_slice(input);
     Some(init)
-}
-
-/// The number of payload words `window` can hold: all its words but the header.
-pub(crate) fn capacity(window: &Range<u32>) -> usize {
-    ((window.end - window.start) / 4 - 1) as usize
 }
 
 /// Memory as a last-access table: each word's value and the timestamp of its last access.

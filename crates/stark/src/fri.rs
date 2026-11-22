@@ -21,11 +21,12 @@
 use crate::merkle;
 use crate::transcript::Transcript;
 use field::{Fp, Fp4, P};
-use poly::Matrix;
+use poly::{Matrix, omega};
 use std::array;
 
-/// N/d: f is committed at rate 1/4, and the last layer has 4 points.
-const BLOWUP: usize = 4;
+/// N/d: f is committed at rate 1/4, and the last layer has 4 points. It is also the STARK's LDE
+/// blowup, so that its DEEP function, of degree < n on 4n points, has this rate.
+pub(crate) const BLOWUP: usize = 4;
 /// The number of queries.
 const QUERIES: usize = 64;
 /// 2⁻¹ in Fp, since 2·(⌊p/2⌋ + 1) = p + 1.
@@ -66,7 +67,7 @@ pub fn prove(evals: &[Fp4], transcript: &mut Transcript) -> (Proof, Vec<usize>) 
         transcript.absorb_root(b"fri layer", &root);
         let beta = transcript.challenge_fp4();
         // x_j = g^{2^k}·ω^j for ω = ω_{N_k}, so x_j⁻¹ = g^{−2^k}·(ω⁻¹)^j.
-        let w_inv = Fp::two_adic_root(layer.len().ilog2() as usize).inverse();
+        let w_inv = omega(layer.len()).inverse();
         let mut x_inv = Fp::GENERATOR.pow(1 << k).inverse();
         layer = Vec::with_capacity(half);
         for &pair in &leaves {
@@ -138,7 +139,7 @@ pub fn verify(d: usize, proof: &Proof, transcript: &mut Transcript) -> Option<Ve
             if !merkle::verify(&proof.roots[k], half, leaf, &row, path) || pair[pos] != value {
                 return None;
             }
-            let w = Fp::two_adic_root(n_k.ilog2() as usize);
+            let w = omega(n_k);
             let x = Fp::GENERATOR.pow(1 << k) * w.pow(leaf as u64);
             value = fold(*pair, betas[k], x.inverse());
         }

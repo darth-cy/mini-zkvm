@@ -60,33 +60,9 @@ impl Fp {
         acc
     }
 
-    /// self^(p−2), the Fermat inverse; 0 maps to 0, consistent with `batch_inverse`.
+    /// self^(p−2), the Fermat inverse; 0 maps to 0.
     pub fn inverse(self) -> Fp {
         self.pow(P as u64 - 2)
-    }
-
-    /// Inverts every element with a single `inverse` call (Montgomery's trick); zeros map to zero.
-    pub fn batch_inverse(xs: &[Fp]) -> Vec<Fp> {
-        // out[i] = product of the nonzero xs[..i]; skipping zeros keeps prod invertible.
-        let mut out = Vec::with_capacity(xs.len());
-        let mut prod = Fp::ONE;
-        for &x in xs {
-            out.push(prod);
-            if x != Fp::ZERO {
-                prod = prod * x;
-            }
-        }
-        // Walking back, inv = (product of the nonzero xs[..=i])⁻¹, so xs[i]⁻¹ = out[i]·inv.
-        let mut inv = prod.inverse();
-        for (o, &x) in out.iter_mut().zip(xs).rev() {
-            if x == Fp::ZERO {
-                *o = Fp::ZERO;
-            } else {
-                *o = *o * inv;
-                inv = inv * x;
-            }
-        }
-        out
     }
 
     /// GENERATOR^((p−1)/2^k), a primitive 2^k-th root of unity, for k ≤ TWO_ADICITY.
@@ -144,12 +120,7 @@ impl Fp4 {
     /// The additive identity.
     pub const ZERO: Fp4 = Fp4([Fp::ZERO; 4]);
     /// The multiplicative identity.
-    pub const ONE: Fp4 = Fp4::from_u32(1);
-
-    /// x mod p, embedded as the constant coefficient.
-    pub const fn from_u32(x: u32) -> Fp4 {
-        Fp4([Fp::from_u32(x), Fp::ZERO, Fp::ZERO, Fp::ZERO])
-    }
+    pub const ONE: Fp4 = Fp4([Fp::ONE, Fp::ZERO, Fp::ZERO, Fp::ZERO]);
 
     /// self^e by square-and-multiply; e is u128 since the Fermat exponent p⁴ − 2 has 124 bits.
     pub fn pow(self, mut e: u128) -> Fp4 {
@@ -350,20 +321,6 @@ mod tests {
             }
         }
         assert_eq!(Fp4::ZERO.inverse(), Fp4::ZERO);
-    }
-
-    #[test]
-    fn batch_inverse_matches_inverse() {
-        let mut rng = Rng(4);
-        let mut xs: Vec<Fp> = (0..16).map(|_| rng.fp()).collect();
-        // Zeros at both ends and two adjacent ones in the middle.
-        for i in [0, 7, 8, 15] {
-            xs[i] = Fp::ZERO;
-        }
-        let expected: Vec<Fp> = xs.iter().map(|x| x.inverse()).collect();
-        assert_eq!(Fp::batch_inverse(&xs), expected);
-        assert!(Fp::batch_inverse(&[]).is_empty());
-        assert_eq!(Fp::batch_inverse(&[Fp::ZERO; 3]), [Fp::ZERO; 3]);
     }
 
     #[test]
