@@ -43,3 +43,27 @@ fib's loop is six instructions per step (add, four addi and bne, at 0x1048–0x1
 disassembly), so fib(n) takes 6n + 34 cycles for n ≥ 1. gcd's subtraction loop is nine (sltu,
 addi, three sub, two and, beq and bne), and (1071, 462) takes 12 subtractions, 108 of its 167
 cycles.
+
+## S08: the CPU AIR
+
+The columns, in `vm::cpu`'s layout:
+
+- 174 main: clk, active and pc (3); the fetched op, rs1, rs2, rd, imm_lo, imm_hi, b_imm and
+  rd_zero (8); one selector per `Op` (21); the bits of a, b and c, and the one-hot shift amount
+  sh (128); v2, m and rd_val as limb pairs (6); and k0, k1, lt, eq, eq_inv, taken, guard_inv
+  and mult (8).
+- 8 public: the program table, each code word's fetched values on row pc / 4.
+- 8 aux base columns: the bus's one paired helper, for the fetch and the table, and Z, each an Fp4
+  column.
+
+There are 244 `eval` constraints and 3 for the bus (the helper's, Z's transition and is_first·Z),
+of degree at most 3, and 2 interactions per row.
+
+From `cargo test -p vm --release --test cpu -- --ignored --nocapture`:
+
+| Guest | Input     |   n | Prove  | Verify | Proof size    |
+| ----- | --------- | --: | -----: | -----: | ------------: |
+| fib   | 10        | 2¹⁴ | 2.76 s | 7.1 ms | 431,236 bytes |
+| gcd   | 1071, 462 | 2¹⁴ | 2.76 s | 7.1 ms | 431,236 bytes |
+
+Both traces have the minimum 2¹⁴ rows, so the two proofs have the same size and cost.
