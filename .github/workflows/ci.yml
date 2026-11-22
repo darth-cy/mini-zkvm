@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Installs the toolchain, components and target pinned in rust-toolchain.toml.
+      - run: rustup toolchain install --no-self-update
+      # Zero third-party crates: path dependencies are the only lockfile entries without a source.
+      - run: if grep '^source = ' Cargo.lock; then exit 1; fi
+      - run: cargo fmt --all --check
+      # --locked makes a stale Cargo.lock an error, so the scan above sees the real dependency set.
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
