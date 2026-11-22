@@ -1,0 +1,8 @@
+[build]
+target = "riscv32i-unknown-none-elf"
+
+# The linker runs in this workspace's root, so the script's path is relative to it. --no-relax
+# stops lld from rewriting instruction sequences, such as auipc + jalr into jal, so the code is
+# what the compiler emitted.
+[target.riscv32i-unknown-none-elf]
+rustflags = ["-C", "link-arg=-T../guest-sdk/link.x", "-C", "link-arg=--no-relax"]

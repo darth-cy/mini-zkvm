@@ -16,8 +16,14 @@ jobs:
       # Installs the toolchain, components and target pinned in rust-toolchain.toml.
       - run: rustup toolchain install --no-self-update
       # Zero third-party crates: path dependencies are the only lockfile entries without a source.
-      - run: if grep '^source = ' Cargo.lock; then exit 1; fi
+      - run: if grep '^source = ' Cargo.lock guests/Cargo.lock; then exit 1; fi
       - run: cargo fmt --all --check
       # --locked makes a stale Cargo.lock an error, so the scan above sees the real dependency set.
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The vm tests build the guests (with --locked) for the riscv32i target installed above.
       - run: cargo test --workspace --locked
+      # guests/ is its own workspace, with guest-sdk/ as a member, so fmt and clippy cover it too.
+      - run: cargo fmt --all --check
+        working-directory: guests
+      - run: cargo clippy --locked -- -D warnings
+        working-directory: guests

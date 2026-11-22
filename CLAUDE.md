@@ -15,7 +15,11 @@ BabyBear. No recursion, no precompiles, no zero-knowledge. The only guests are
 - Stable Rust pinned in `rust-toolchain.toml`. No nightly or unstable features,
   no cargo features, no `macro_rules!` or proc macros, no async, threads or
   interior mutability. No `unsafe`: every crate sets `[lints] workspace = true`,
-  which forbids it.
+  which forbids it. The one exception is `guest-sdk/`, which is outside the
+  root workspace and a member of `guests/`'s workspace that doesn't inherit its
+  lints. A bare-metal guest needs `unsafe` for memory-mapped I/O, `exit`'s ecall
+  and the entry symbol, and the spec's one macro, `entry!`, lives there too.
+  The guests themselves forbid `unsafe`.
 - Concrete types (`Fp`, `Fp4`, …). No trait-generic field, polynomial,
   commitment or transcript abstractions, and nothing added because a later
   stage might need it. The one exception is `stark::air::Field`, a method-less
@@ -24,8 +28,10 @@ BabyBear. No recursion, no precompiles, no zero-knowledge. The only guests are
 - Correctness and readability outrank performance and breadth.
 - Before committing, all of these pass with no warnings:
   `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`. CI (`.github/workflows/ci.yml`) runs the same checks
-  and rejects any `source =` entry in `Cargo.lock`; keep it in sync.
+  `cargo test --workspace`, and in `guests/`, `cargo fmt --all --check` and
+  `cargo clippy -- -D warnings` (`guest-sdk/` is a member there). CI
+  (`.github/workflows/ci.yml`) runs the same checks and rejects any `source =`
+  entry in either `Cargo.lock`; keep it in sync.
 - Commit as the configured git user, with no `-c user.*` overrides. No
   `Co-Authored-By` trailers on commits, no generated-by footers on PRs.
 
@@ -37,5 +43,11 @@ BabyBear. No recursion, no precompiles, no zero-knowledge. The only guests are
 - `crates/stark`: `hash` (SHA-256), `merkle` (commitments to matrix rows),
   `transcript` (Fiat–Shamir), `fri` (the low-degree test), and `air`, `prover`,
   `verifier` (a univariate STARK for one AIR, with a LogUp bus).
-- Later stages add `crates/abi`, `crates/vm`, `guest-sdk/`, and the separate
-  `guests/` workspace.
+- `crates/abi` (`no_std`): the memory map and ecall numbers, shared by the SDK
+  and the host.
+- `crates/vm`: `elf`, the loader into a `ProgramImage`.
+- `guest-sdk/`: `entry!`, crt0, input and journal access, `exit`, the panic
+  handler and the linker script.
+- `guests/`: its own workspace, the two guests `fib` and `gcd` plus
+  `guest-sdk/` as a member.
+- Later stages add `vm::{decode, emu, cpu}` and the CLI.
