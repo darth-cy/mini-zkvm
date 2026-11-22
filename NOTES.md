@@ -67,3 +67,25 @@ From `cargo test -p vm --release --test cpu -- --ignored --nocapture`:
 | gcd   | 1071, 462 | 2¹⁴ | 2.76 s | 7.1 ms | 431,236 bytes |
 
 Both traces have the minimum 2¹⁴ rows, so the two proofs have the same size and cost.
+
+## S09: the memory argument
+
+The columns, in `vm::cpu`'s layout:
+
+- 194 main: S08's 174, plus 4 prev_ts, 8 r bits, ram_new, rd_old and fin (2 each), fts and
+  range_mult.
+- 13 public: the program table's 8, init lo and hi, jsel, and out lo and hi.
+- 40 aux base columns: 9 helpers, which pair the fractions in order and leave the last alone, and
+  Z, each an Fp4 column.
+
+There are 256 `eval` constraints and 11 for the bus (the 9 helpers', Z's transition and
+is_first·Z), 267 in all, of degree at most 3. Each row puts 17 fractions on the bus: the fetch and
+the table; for each of the 4 accesses, its consumption, production and ordering lookup; the range
+table; and the initial and final tuples.
+
+From `cargo test -p vm --release --test cpu -- --ignored --nocapture`:
+
+| Guest | Input     |   n | Prove  | Verify | Proof size    |
+| ----- | --------- | --: | -----: | -----: | ------------: |
+| fib   | 10        | 2¹⁴ | 3.85 s | 7.5 ms | 446,212 bytes |
+| gcd   | 1071, 462 | 2¹⁴ | 3.83 s | 7.5 ms | 446,212 bytes |

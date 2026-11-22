@@ -47,10 +47,9 @@ BabyBear. No recursion, no precompiles, no zero-knowledge. The only guests are
   and the host.
 - `crates/vm`: `elf` (the loader into a `ProgramImage`), `decode` (the
   `ProgramTable` of AIR operations), `emu` (the emulator and its memory log)
-  and `cpu` (the CPU AIR and its trace builder).
+  and `cpu` (the CPU AIR, with the memory argument, and its trace builder).
 - `guest-sdk/`: `entry!`, crt0, input and journal access, `exit`, the panic
   handler and the linker script.
 - `guests/`: its own workspace, the two guests `fib` and `gcd` plus
   `guest-sdk/` as a member.
-- Later stages add the memory argument to `vm::cpu`, `vm::{prove, verify}` and
-  the CLI.
+- Later stages add `vm::{prove, verify}` and the CLI.

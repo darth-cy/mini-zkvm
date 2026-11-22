@@ -1,6 +1,5 @@
-//! The CPU AIR: one row per cycle, proving that each row executes the instruction it fetches.
-//! Register and RAM values (a, v2 and m) are free witnesses here; a later stage adds the memory
-//! argument that ties them to memory.
+//! The CPU AIR: one row per cycle, proving that each row executes the instruction it fetches, and
+//! that the registers and RAM behave as memory.
 //!
 //! A run of T cycles, the last one the EXIT ecall, fills the active rows 0 to T − 1, and padding
 //! fills the rest of the n = max(2¹⁴, the next power of two above T) rows. Row r also holds the
@@ -9,6 +8,34 @@
 //! fetched values) once, and each row r supplies (4·clk, its public values) mult times. So every
 //! active row runs the program's instruction at its pc, and as its op is ≥ 1, never a word
 //! without a Valid instruction.
+//!
+//! Memory is one space of 2¹⁴ words, checked offline on the MEM bus. The registers x0–x31 are
+//! words 0–31 and RAM, bytes [0x1000, 0x10000), is words 0x400 to 0x3fff: the program table keeps
+//! rs1, rs2 and rd below 32, and the address pins keep LW's and SW's word, c / 4, in RAM. Cycle c
+//! makes four accesses, at ts = 4c + s: s = 1 reads rs1 as a, s = 2 reads rs2 as v2, s = 3, on LW
+//! and SW only, turns the RAM word m into ram_new, and s = 4 writes rd_val over rd_old. An access
+//! to word w, last accessed at prev_ts, consumes (w, prev_ts, old) and produces (w, ts, new). Row i
+//! is word i's boundary: it produces (i, 0, init_i) and consumes (i, fts_i, fin_i), and as clk
+//! counts the rows, each word has exactly one of each.
+//!
+//! If every access has prev_ts < ts and the bus balances, every read returns the most recent
+//! write. A word's produced tuples have distinct timestamps, so each is consumed exactly once.
+//! Then, by induction over the word's accesses in ts order, the earliest can consume only the
+//! initial tuple, the only older one, each later one only its predecessor's output, the only older
+//! one left, and the final tuple consumes the last output. By the same induction every value is a
+//! pair of 16-bit limbs: the initial ones are, and each write is of bits, a flag, pc + 4 or values
+//! read.
+//!
+//! prev_ts < ts is an ordering lookup: each access splits its gap, ts − prev_ts − 1, as 4q + r with
+//! r in two bit columns, and looks up q on the RANGE bus, where each row supplies its clk. So the
+//! gap is in [0, 4n). ts and prev_ts, a produced timestamp, are at most 4n, so a negative gap is
+//! at least p − 4n − 1 in the field, and as 8n < p, no q < n and r < 4 make it.
+//!
+//! Public columns hold the initial memory, the image with the input window filled, as limbs at
+//! row = word, and the claimed journal window: jsel marks its rows, and on them the final values
+//! must be out's, the header 4·len, the output words, then zeros. x0 carries only 0: its initial
+//! value is 0, as `elf::load` places every segment in RAM, and the rd mask makes every write to it
+//! 0.
 //!
 //! A word is either a run of 32 bit columns, whose booleanity is its range check, or a limb pair
 //! (lo, hi) of 16 bits each. The constraints, in order:
@@ -26,10 +53,12 @@
 //! 8. Control flow (236–239): the next pc, and a word-aligned LW or SW address in
 //!    [0x1000, 0x10000).
 //! 9. ECALL (240–243): a7 = EXIT, and a0 is the exit code.
+//! 10. Memory (244–255): the gaps' r bits are booleans, ram_new is m on LW and v2 on SW, and the
+//!     journal window's final values are out's.
 
 use crate::decode::{Instruction, Op, ProgramTable};
 use crate::elf::ProgramImage;
-use crate::emu::Execution;
+use crate::emu::{Execution, capacity, initial_memory};
 use field::Fp;
 use poly::{Matrix, Selectors};
 use stark::air::{Air, Field};
@@ -88,31 +117,75 @@ pub const TAKEN: usize = 171;
 pub const GUARD_INV: usize = 172;
 /// How many times this row's program-table entry is fetched.
 pub const MULT: usize = 173;
+/// Each access's prev_ts, in slot order: rs1, rs2, RAM, rd.
+pub const PREV_TS: usize = 174;
+/// Each access's (ts − prev_ts − 1) mod 4 as two bits, low then high, in slot order.
+pub const R: usize = 178;
+/// The RAM word after the access, m on LW and v2 on SW, as a limb pair.
+pub const RAM_NEW: usize = 186;
+/// rd's value before the write, as a limb pair.
+pub const RD_OLD: usize = 188;
+/// Word clk's final value, as a limb pair.
+pub const FIN: usize = 190;
+/// The timestamp of word clk's last access, 0 if there is none.
+pub const FTS: usize = 192;
+/// How many ordering lookups name this row's clk.
+pub const RANGE_MULT: usize = 193;
 /// The number of columns.
-pub const WIDTH: usize = 174;
+pub const WIDTH: usize = 194;
 
-/// The fetch bus's tag.
-const FETCH: u32 = 1;
+/// The fetch bus's tag: (pc, the fetched values).
+pub const FETCH: u32 = 1;
+/// The memory bus's tag: (word, timestamp, value lo, value hi).
+pub const MEM: u32 = 2;
+/// The ordering lookups' tag: (q), supplied by each row as its clk.
+pub const RANGE: u32 = 3;
 
-/// The CPU AIR of one program and exit code.
+/// Init lo and hi, the public columns after the program table's 8: the initial memory's limbs at
+/// row = word.
+const INIT: usize = 8;
+/// jsel, the public column that is 1 on each row of the journal window.
+const JSEL: usize = 10;
+/// Out lo and hi, the public columns of the claimed journal window's limbs.
+const OUT: usize = 11;
+/// The number of public columns.
+const PUBLIC: usize = 13;
+
+/// The CPU AIR of one program, input, output and exit code.
 pub struct CpuAir {
     table: ProgramTable,
     entry: u32,
     exit_code: u32,
+    /// The initial memory's nonzero words, as (word, value).
+    init: Vec<(usize, u32)>,
+    output: Vec<u32>,
 }
 
 impl CpuAir {
-    /// The AIR of the runs of `image` that exit with `exit_code`.
-    pub fn new(image: &ProgramImage, exit_code: u32) -> CpuAir {
+    /// The AIR of the runs of `image` on `input` that exit with `exit_code` and leave `output` in
+    /// the journal: the window ends holding its byte length, its words, then zeros. It panics with
+    /// "input too long" or "output too long" if `input` or `output` is longer than its window's
+    /// 1023 payload words.
+    pub fn new(image: &ProgramImage, input: &[u32], output: &[u32], exit_code: u32) -> CpuAir {
+        let init = initial_memory(image, input).expect("input too long");
+        assert!(output.len() <= capacity(&abi::JOURNAL), "output too long");
         CpuAir {
             table: ProgramTable::new(image),
             entry: image.entry,
             exit_code,
+            init: init
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|&(_, x)| x != 0)
+                .collect(),
+            output: output.to_vec(),
         }
     }
 
     /// The trace of `execution`, which must be a run of this program: it panics at a cycle whose
-    /// pc isn't a Valid instruction's. Row r < T is cycle r, and the rest are padding.
+    /// pc isn't a Valid instruction's. Row r < T is cycle r, and the rest are padding. Row i is
+    /// also word i's boundary, with its final value and timestamp, 0 if i ≥ 2¹⁴.
     pub fn trace(&self, execution: &Execution) -> Matrix {
         use Op::*;
         let cycles = &execution.cycles;
@@ -122,11 +195,18 @@ impl CpuAir {
         for cycle in cycles {
             counts[cycle.pc as usize / 4] += 1;
         }
+        // ranges[q]: the number of accesses whose gap is 4q + r for an r < 4. Every q is < n,
+        // because ts ≤ 4T and T < n.
+        let mut ranges = vec![0; n];
         let (mut values, mut pc) = (Vec::with_capacity(n * WIDTH), 0);
         for (r, count) in counts.into_iter().enumerate() {
             // Every cell but the two inverses is a small integer, so the row starts as u32s.
             let mut row = [0; WIDTH];
             (row[CLK], row[MULT]) = (r as u32, count);
+            if r < abi::WORDS {
+                let fin = execution.fin[r];
+                (row[FIN], row[FIN + 1], row[FTS]) = (fin & 0xFFFF, fin >> 16, execution.fts[r]);
+            }
             // A padding row has no operation, and a, b, c and the carries are 0.
             let (mut op, mut a, mut b, mut c, mut k0, mut k1) = (None, 0, 0, 0, 0, 0);
             match cycles.get(r) {
@@ -146,9 +226,25 @@ impl CpuAir {
                     }
                     // rd's value is the record's, not recomputed, so the pre-check checks the
                     // emulator.
-                    let m = cycle.ram.map_or(0, |x| x.old);
-                    for (at, x) in [(V2, v2), (M, m), (RD_VAL, cycle.rd.new)] {
+                    let (m, ram_new) = cycle.ram.map_or((0, 0), |x| (x.old, x.new));
+                    let pairs = [
+                        (V2, v2),
+                        (M, m),
+                        (RD_VAL, cycle.rd.new),
+                        (RAM_NEW, ram_new),
+                        (RD_OLD, cycle.rd.old),
+                    ];
+                    for (at, x) in pairs {
                         (row[at], row[at + 1]) = (x & 0xFFFF, x >> 16);
+                    }
+                    // Access j is at ts = 4r + j + 1, and the emulator guarantees prev_ts < ts.
+                    let accesses = [Some(cycle.rs1), Some(cycle.rs2), cycle.ram, Some(cycle.rd)];
+                    for (j, access) in accesses.into_iter().enumerate() {
+                        let Some(access) = access else { continue };
+                        let gap = (4 * r + j + 1) as u32 - access.prev_ts - 1;
+                        row[PREV_TS + j] = access.prev_ts;
+                        (row[R + 2 * j], row[R + 2 * j + 1]) = (gap & 1, (gap >> 1) & 1);
+                        ranges[gap as usize / 4] += 1;
                     }
                 }
             }
@@ -176,6 +272,9 @@ impl CpuAir {
                 row[GUARD_INV] = Fp::from_u32(((c >> 12) & 0xF).count_ones()).inverse();
             }
             values.extend(row);
+        }
+        for (q, count) in ranges.into_iter().enumerate() {
+            values[q * WIDTH + RANGE_MULT] = Fp::from_u32(count);
         }
         Matrix::new(WIDTH, values)
     }
@@ -219,15 +318,22 @@ fn add(a: u32, b: u32, carry: u32) -> (u32, u32, u32) {
     (a.wrapping_add(b).wrapping_add(carry), k0, k1)
 }
 
+/// Σ_i 2^i·bits_i, by Horner from the top bit.
+fn binary<F: Field>(bits: &[F]) -> F {
+    let (zero, two) = (F::from(Fp::ZERO), F::from(Fp::from_u32(2)));
+    bits.iter().rev().fold(zero, |acc, &x| acc * two + x)
+}
+
 impl Air for CpuAir {
     fn width(&self) -> usize {
         WIDTH
     }
 
     /// Each Valid program-table row k puts its fetched values at row code.start / 4 + k, which is
-    /// its pc / 4. Invalid rows put nothing, so they read as all-zero.
+    /// its pc / 4. Invalid rows put nothing, so they read as all-zero. Init and out put each
+    /// nonzero word's limbs at row = word, and jsel is 1 on the journal window's rows.
     fn public_columns(&self) -> Vec<Vec<(usize, Fp)>> {
-        let mut columns = vec![Vec::new(); 8];
+        let mut columns = vec![Vec::new(); PUBLIC];
         for (r, ins) in (self.table.code.start as usize / 4..).zip(&self.table.rows) {
             if let Some(ins) = ins {
                 for (column, x) in columns.iter_mut().zip(fetched(ins)) {
@@ -235,10 +341,27 @@ impl Air for CpuAir {
                 }
             }
         }
+        let journal = abi::JOURNAL.start as usize / 4..abi::JOURNAL.end as usize / 4;
+        columns[JSEL] = journal.clone().map(|r| (r, Fp::ONE)).collect();
+        // The claimed journal window: the header, the byte length 4·len, then the output.
+        let window = [&[4 * self.output.len() as u32][..], &self.output[..]].concat();
+        let out: Vec<(usize, u32)> = journal.zip(window).collect();
+        for (at, words) in [(INIT, &self.init), (OUT, &out)] {
+            for &(r, x) in words.iter().filter(|(_, x)| *x != 0) {
+                columns[at].push((r, Fp::from_u32(x & 0xFFFF)));
+                columns[at + 1].push((r, Fp::from_u32(x >> 16)));
+            }
+        }
         columns
     }
 
-    fn eval<F: Field>(&self, local: &[F], next: &[F], _: &[F], selectors: &Selectors<F>) -> Vec<F> {
+    fn eval<F: Field>(
+        &self,
+        local: &[F],
+        next: &[F],
+        public: &[F],
+        selectors: &Selectors<F>,
+    ) -> Vec<F> {
         use Op::*;
         let Selectors {
             is_first,
@@ -249,8 +372,7 @@ impl Air for CpuAir {
         let int = |x: u32| F::from(Fp::from_u32(x));
         let (zero, one, two) = (int(0), int(1), int(2));
         let sum = |xs: &[F]| xs.iter().fold(zero, |acc, &x| acc + x);
-        // Σ_i 2^i·bits_i, by Horner from the top bit, and a bit run's limbs.
-        let binary = |bits: &[F]| bits.iter().rev().fold(zero, |acc, &x| acc * two + x);
+        // A bit run's limbs.
         let (lo, hi) = (|w: &[F]| binary(&w[..16]), |w: &[F]| binary(&w[16..]));
         let word = |at: usize| &local[at..at + 32];
         let (a, b, c, sh) = (word(A), word(B), word(C), word(SH));
@@ -373,14 +495,58 @@ impl Air for CpuAir {
             ecall * (local[V2] - int(self.exit_code & 0xFFFF)),
             ecall * (local[V2 + 1] - int(self.exit_code >> 16)),
         ]);
+
+        // Memory: the gaps' r bits, ram_new, which is m on LW and v2 on SW, and the journal
+        // window's final values, which are out's.
+        constraints.extend(local[R..R + 8].iter().map(|&x| x * (x - one)));
+        let jsel = public[JSEL];
+        constraints.extend([
+            mem * local[RAM_NEW] - sel(Lw) * local[M] - sel(Sw) * local[V2],
+            mem * local[RAM_NEW + 1] - sel(Lw) * local[M + 1] - sel(Sw) * local[V2 + 1],
+            jsel * (local[FIN] - public[OUT]),
+            jsel * (local[FIN + 1] - public[OUT + 1]),
+        ]);
         constraints
     }
 
+    /// The fetch and the program table, then each access's consumption, production and ordering
+    /// lookup, in slot order, then the range table and row clk's initial and final tuples.
     fn interactions<F: Field>(&self, local: &[F], public: &[F]) -> Vec<(F, Vec<F>)> {
         let int = |x: u32| F::from(Fp::from_u32(x));
+        let (zero, one, clk, active) = (int(0), int(1), local[CLK], local[ACTIVE]);
         let fetch = int(FETCH);
         let fetched = [&[fetch, local[PC]][..], &local[OP..=RD_ZERO]].concat();
-        let table = [&[fetch, int(4) * local[CLK]][..], public].concat();
-        vec![(local[ACTIVE], fetched), (int(0) - local[MULT], table)]
+        let table = [&[fetch, int(4) * clk][..], &public[..INIT]].concat();
+        let mut interactions = vec![(active, fetched), (zero - local[MULT], table)];
+
+        // Each access's multiplicity, word, and old and new values. The RAM word, c₂…c₁₅, is the
+        // byte address / 4.
+        let pair = |at: usize| [local[at], local[at + 1]];
+        let a = [binary(&local[A..A + 16]), binary(&local[A + 16..A + 32])];
+        let mem = local[SEL + Op::Lw as usize] + local[SEL + Op::Sw as usize];
+        let accesses = [
+            (active, local[RS1], a, a),
+            (active, local[RS2], pair(V2), pair(V2)),
+            (mem, binary(&local[C + 2..C + 16]), pair(M), pair(RAM_NEW)),
+            (active, local[RD], pair(RD_OLD), pair(RD_VAL)),
+        ];
+        let quarter = F::from(Fp::from_u32(4).inverse());
+        for (j, (mu, w, old, new)) in accesses.into_iter().enumerate() {
+            let (ts, prev_ts) = (int(4) * clk + int(j as u32 + 1), local[PREV_TS + j]);
+            let r = local[R + 2 * j] + int(2) * local[R + 2 * j + 1];
+            interactions.extend([
+                (zero - mu, vec![int(MEM), w, prev_ts, old[0], old[1]]),
+                (mu, vec![int(MEM), w, ts, new[0], new[1]]),
+                (mu, vec![int(RANGE), (ts - prev_ts - one - r) * quarter]),
+            ]);
+        }
+
+        let (init, fin) = (&public[INIT..INIT + 2], &local[FIN..FIN + 2]);
+        interactions.extend([
+            (zero - local[RANGE_MULT], vec![int(RANGE), clk]),
+            (one, vec![int(MEM), clk, zero, init[0], init[1]]),
+            (zero - one, vec![int(MEM), clk, local[FTS], fin[0], fin[1]]),
+        ]);
+        interactions
     }
 }
