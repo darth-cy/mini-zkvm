@@ -30,5 +30,7 @@ BabyBear. No recursion, no precompiles, no zero-knowledge. The only guests are
 ## Layout
 
 - `crates/field`: BabyBear `Fp` (Montgomery form) and `Fp4 = Fp[X]/(X^4 − 11)`.
-- Later stages add `crates/poly`, `crates/stark`, `crates/abi`, `crates/vm`,
-  `guest-sdk/`, and the separate `guests/` workspace.
+- `crates/poly`: NTT, coset LDE, Horner, Lagrange and `eval_sparse`, the AIR
+  selectors, and the row-major trace `Matrix`.
+- Later stages add `crates/stark`, `crates/abi`, `crates/vm`, `guest-sdk/`, and
+  the separate `guests/` workspace.
