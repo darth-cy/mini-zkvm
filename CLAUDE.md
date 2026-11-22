@@ -18,7 +18,9 @@ BabyBear. No recursion, no precompiles, no zero-knowledge. The only guests are
   which forbids it.
 - Concrete types (`Fp`, `Fp4`, …). No trait-generic field, polynomial,
   commitment or transcript abstractions, and nothing added because a later
-  stage might need it.
+  stage might need it. The one exception is `stark::air::Field`, a method-less
+  trait over `Fp` and `Fp4`. It lets one AIR definition be evaluated on the
+  prover's coset and at the verifier's ζ.
 - Correctness and readability outrank performance and breadth.
 - Before committing, all of these pass with no warnings:
   `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
@@ -33,6 +35,7 @@ BabyBear. No recursion, no precompiles, no zero-knowledge. The only guests are
 - `crates/poly`: NTT, coset LDE, Horner, Lagrange and `eval_sparse`, the AIR
   selectors, and the row-major trace `Matrix`.
 - `crates/stark`: `hash` (SHA-256), `merkle` (commitments to matrix rows),
-  `transcript` (Fiat–Shamir) and `fri` (the low-degree test).
-- Later stages add `stark::{air, prover, verifier}`, `crates/abi`, `crates/vm`,
-  `guest-sdk/`, and the separate `guests/` workspace.
+  `transcript` (Fiat–Shamir), `fri` (the low-degree test), and `air`, `prover`,
+  `verifier` (a univariate STARK for one AIR, with a LogUp bus).
+- Later stages add `crates/abi`, `crates/vm`, `guest-sdk/`, and the separate
+  `guests/` workspace.

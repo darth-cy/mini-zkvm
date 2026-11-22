@@ -52,8 +52,9 @@ pub struct Proof {
 }
 
 /// Proves that f, given by `evals`, its values on D, has degree < d = N/4, where N =
-/// `evals.len()` must be a power of two ≥ 8.
-pub fn prove(evals: &[Fp4], transcript: &mut Transcript) -> Proof {
+/// `evals.len()` must be a power of two ≥ 8. Returns the proof and the query indices, in draw
+/// order.
+pub fn prove(evals: &[Fp4], transcript: &mut Transcript) -> (Proof, Vec<usize>) {
     let n = evals.len();
     assert!(n.is_power_of_two() && n >= 8);
     let (mut layer, mut roots, mut committed) = (evals.to_vec(), Vec::new(), Vec::new());
@@ -77,9 +78,12 @@ pub fn prove(evals: &[Fp4], transcript: &mut Transcript) -> Proof {
     }
     let final_value = layer[0];
     transcript.absorb_fp4(b"fri final", &[final_value]);
-    let queries = (0..QUERIES)
-        .map(|_| {
-            let i = transcript.challenge_index(n);
+    let indices: Vec<usize> = (0..QUERIES)
+        .map(|_| transcript.challenge_index(n))
+        .collect();
+    let queries = indices
+        .iter()
+        .map(|&i| {
             committed
                 .iter()
                 .map(|(tree, leaves)| {
@@ -90,11 +94,12 @@ pub fn prove(evals: &[Fp4], transcript: &mut Transcript) -> Proof {
                 .collect()
         })
         .collect();
-    Proof {
+    let proof = Proof {
         roots,
         final_value,
         queries,
-    }
+    };
+    (proof, indices)
 }
 
 /// Checks a proof that f has degree < d, for a power of two d ≥ 2. On success, returns the 64
@@ -200,10 +205,11 @@ mod tests {
         let mut rng = Rng(1);
         for d in [1 << 10, 1 << 14] {
             let evals = random_poly(&mut rng, d, BLOWUP * d);
-            let proof = prove(&evals, &mut Transcript::new());
+            let (proof, indices) = prove(&evals, &mut Transcript::new());
             let opened = verify(d, &proof, &mut Transcript::new()).unwrap();
             assert_eq!(opened.len(), QUERIES);
             assert!(opened.iter().all(|&(i, v)| v == evals[i]));
+            assert_eq!(opened.iter().map(|&(i, _)| i).collect::<Vec<_>>(), indices);
         }
     }
 
@@ -214,7 +220,7 @@ mod tests {
         let degree_d = random_poly(&mut rng, d + 1, n);
         let random = (0..n).map(|_| rng.fp4()).collect();
         for evals in [degree_d, random] {
-            let proof = prove(&evals, &mut Transcript::new());
+            let proof = prove(&evals, &mut Transcript::new()).0;
             assert_eq!(verify(d, &proof, &mut Transcript::new()), None);
         }
     }
@@ -267,7 +273,7 @@ mod tests {
     fn corrupted_proofs_fail() {
         let (mut rng, d) = (Rng(4), 1 << 5);
         let evals = random_poly(&mut rng, d, BLOWUP * d);
-        let proof = prove(&evals, &mut Transcript::new());
+        let proof = prove(&evals, &mut Transcript::new()).0;
         assert!(verify(d, &proof, &mut Transcript::new()).is_some());
         let rejected = |bad: Proof| {
             assert_ne!(bad, proof);
@@ -316,7 +322,7 @@ mod tests {
         for d in [1 << 10, 1 << 14] {
             let evals = random_poly(&mut rng, d, BLOWUP * d);
             let start = Instant::now();
-            let proof = prove(&evals, &mut Transcript::new());
+            let proof = prove(&evals, &mut Transcript::new()).0;
             let proved = start.elapsed();
             let start = Instant::now();
             assert!(verify(d, &proof, &mut Transcript::new()).is_some());
