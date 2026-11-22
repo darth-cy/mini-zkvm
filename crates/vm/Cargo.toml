@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 abi = { path = "../abi" }
+field = { path = "../field" }
+poly = { path = "../poly" }
 stark = { path = "../stark" }
 
 [lints]
