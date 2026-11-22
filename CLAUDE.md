@@ -22,7 +22,8 @@ BabyBear. No recursion, no precompiles, no zero-knowledge. The only guests are
 - Correctness and readability outrank performance and breadth.
 - Before committing, all of these pass with no warnings:
   `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`.
+  `cargo test --workspace`. CI (`.github/workflows/ci.yml`) runs the same checks
+  and rejects any `source =` entry in `Cargo.lock`; keep it in sync.
 - Commit as the configured git user, with no `-c user.*` overrides. No
   `Co-Authored-By` trailers on commits, no generated-by footers on PRs.
 
